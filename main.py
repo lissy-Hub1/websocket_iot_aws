@@ -15,6 +15,7 @@ from dependencies import Contenedor
 from exceptions import ErrorDeNegocio
 from routers import comandos, demos, estado, movimientos, vehiculos, ws
 from routers import admin, auth, invitados, mis_vehiculos  # práctica 4.3
+from routers import voz  # práctica 5.3: servicio auxiliar de IA (propone, no ejecuta)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app_iot")
@@ -43,6 +44,7 @@ ETIQUETAS = [
     {"name": "Administración (4.3)", "description": "Dashboard, modelos, unidades, clientes, asignaciones y auditoría"},
     {"name": "Mis vehículos y demos (4.3)", "description": "Unidades propias, soporte autorizado y editor de demos"},
     {"name": "Invitados (4.3)", "description": "Catálogo público y prueba temporal con reserva exclusiva"},
+    {"name": "Voz con IA (5.3)", "description": "Servicio auxiliar: interpreta voz con Gemini o Groq y PROPONE un comando"},
 ]
 
 
@@ -73,7 +75,7 @@ if origenes := origenes_cors():
         allow_headers=["Content-Type", "X-API-Key", "Authorization"],
     )
 
-for modulo in (vehiculos, comandos, estado, movimientos, demos, ws, auth, admin, mis_vehiculos, invitados):
+for modulo in (vehiculos, comandos, estado, movimientos, demos, ws, auth, admin, mis_vehiculos, invitados, voz):
     app.include_router(modulo.router)
 
 

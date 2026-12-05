@@ -160,3 +160,40 @@ Variable sugerida: `API_KEY` y encabezado `X-API-Key: {{API_KEY}}` en los POST p
 
 ## Códigos HTTP usados
 200, 201, 202 (DEMO iniciada), 400, 401, 403, 404 (no existe), 409 (conflicto/regla), 422 (validación), 500, 503 (RDS no disponible).
+
+## Práctica 5.3 · Servicio auxiliar de IA para control por voz
+
+Ruta **nueva** (no forma parte de las 21 APIs ni cambia sus contratos). La IA **solo propone**; el navegador pide
+confirmación y después usa `POST /vehiculos/{id}/movimientos` como siempre.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| `GET` | `/voice/estado` | Qué proveedores tienen clave configurada (sin revelarlas). |
+| `POST` | `/voice/interpret` | `multipart/form-data`: `id_vehiculo`, `proveedor` (`gemini`/`groq`) y `audio` (WAV ≤ 2 MB y ≤ 8 s) **o** `texto` (prueba). Devuelve `{valido, transcripcion, codigo, id_comando, tipo, duracion_ms, motivo, proveedor, latencia_ms}`. |
+
+- Requiere sesión con permiso de **operar** la unidad; límite de 12 interpretaciones por minuto por sesión.
+- Validación propia (no depende del modelo): JSON estricto con Pydantic, código del catálogo real (sin DEMO_AUTO),
+  movimientos con duración simulada 500–1000 ms, rechazo de silencio, órdenes negadas y varias órdenes.
+- Errores: `429` cuota gratuita agotada (no se activan pagos), `504` tiempo agotado, `502` JSON inválido o error del proveedor.
+- El audio y la transcripción **no se guardan**; solo viajan al proveedor elegido.
+- Código: `routers/voz.py`, `voz/providers.py` (adaptadores Gemini y Groq), `voz/schemas.py` (contrato y validación).
+  Pruebas: `python -m unittest voz.test_validacion -v`.
+
+### Claves gratuitas (sin facturación)
+1. **Gemini:** entra a https://aistudio.google.com/apikey → *Create API key* en un proyecto **sin facturación**.
+   Revisa en AI Studio qué modelo con entrada de audio es gratuito en tu cuenta (p. ej. `gemini-2.5-flash`).
+2. **Groq:** entra a https://console.groq.com/keys → *Create API Key* (Free Plan). Whisper: `whisper-large-v3-turbo`;
+   chat con modo JSON: `llama-3.1-8b-instant` (confírmalo en la consola).
+3. Las cuotas gratuitas son limitadas y pueden cambiar. Si aparece 429, espera o cambia de proveedor; **no** actives pagos.
+   OpenAI no se usa: su API no ofrece plan gratuito para transcripción.
+
+### Desplegar en el EC2 (PowerShell como administrador)
+```powershell
+cd C:\websocket_iot
+git pull
+.\.venv\Scripts\pip install -r requirements.txt
+notepad .env      # agrega GEMINI_API_KEY, GEMINI_MODEL, GROQ_API_KEY, GROQ_STT_MODEL, GROQ_CHAT_MODEL (ver .env.example)
+Stop-ScheduledTask IoT-API; Start-ScheduledTask IoT-API
+```
+Prueba en `https://<tu-dominio>/docs` → *Voz con IA (5.3)* → `POST /voice/interpret` con `texto` = «sube la pala».
+Caddy no necesita cambios (la ruta vive en la misma API) y CORS ya autoriza el origen de GitHub Pages.

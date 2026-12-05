@@ -6,3 +6,7 @@ pydantic>=2.7,<3
 python-dotenv==1.0.1
 google-auth==2.38.0
 requests==2.32.3
+# Práctica 5.3: voz con IA (servicio auxiliar)
+python-multipart==0.0.20
+google-genai>=1.0
+groq>=0.20
