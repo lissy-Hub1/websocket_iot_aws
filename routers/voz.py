@@ -8,6 +8,7 @@ Requiere sesión con permiso para operar la unidad. Límite: 12 interpretaciones
 El audio y la transcripción NO se guardan; solo viajan al proveedor elegido para interpretarlos.
 """
 import asyncio
+import logging
 import struct
 import time
 from typing import Optional
@@ -22,6 +23,7 @@ from voz.providers import PROVEEDORES, TIMEOUT_S, ErrorProveedor, disponibles
 from voz.schemas import FormatoInvalido, Propuesta, comandos_permitidos, leer_json, validar
 
 router = APIRouter(prefix="/voice", tags=["Voz con IA (5.3)"])
+log = logging.getLogger("app_iot.voz")
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_SEGUNDOS = 8.5                    # 8 s de grabación + margen
@@ -112,4 +114,5 @@ async def interpretar(
         return validar(leer_json(respuesta.texto_json), catalogo, proveedor=adaptador.nombre, latencia_ms=latencia,
                        transcripcion_externa=respuesta.transcripcion)
     except FormatoInvalido as e:
+        log.warning("Respuesta de %s fuera de contrato: %s", adaptador.nombre, (respuesta.texto_json or "")[:300])
         raise HTTPException(status_code=502, detail=str(e)) from None

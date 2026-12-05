@@ -7,11 +7,13 @@ Planes gratuitos: cuotas limitadas, sin garantía de permanencia. Ante 429 se in
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import Optional
 
 TIMEOUT_S = 20
+log = logging.getLogger("app_iot.voz")
 
 
 class ErrorProveedor(Exception):
@@ -69,15 +71,24 @@ def _status_de(e: Exception) -> int:
 def _traducir(e: Exception, nombre: str) -> ErrorProveedor:
     status = _status_de(e)
     tipo = type(e).__name__.lower()
+    # El detalle real queda en api.log (nunca incluye la clave: los SDK no la ponen en sus mensajes).
+    log.warning("Falla de %s: %s (status=%s): %s", nombre, type(e).__name__, status, str(e)[:500])
+    if isinstance(e, ImportError):
+        libreria = "google-genai" if nombre == "Gemini" else "groq"
+        return ErrorProveedor(f"Falta instalar {libreria} en el servidor (pip install -r requirements.txt).", 503)
     if status == 429 or "ratelimit" in tipo or "resource_exhausted" in str(e).lower():
         return ErrorProveedor(f"Cuota gratuita de {nombre} agotada. Espera o cambia de proveedor (no se activan pagos).", 429)
     if "timeout" in tipo:
         return ErrorProveedor(f"{nombre} tardó demasiado en responder.", 504)
+    if status == 400 and "api key" in str(e).lower():
+        return ErrorProveedor(f"La clave de {nombre} no es válida. Revisa el .env (sin espacios ni comillas).", 502)
+    if status == 400:
+        return ErrorProveedor(f"{nombre} rechazó la solicitud (400). Revisa el modelo configurado y api.log.", 502)
     if status in (401, 403):
         return ErrorProveedor(f"La clave de {nombre} no es válida o no tiene acceso a ese modelo.", 502)
     if status == 404:
         return ErrorProveedor(f"El modelo configurado para {nombre} no existe. Revisa el .env.", 502)
-    return ErrorProveedor(f"Error del proveedor {nombre}.", 502)
+    return ErrorProveedor(f"Error del proveedor {nombre} ({type(e).__name__}). Detalle en api.log.", 502)
 
 
 class ProveedorGemini:
