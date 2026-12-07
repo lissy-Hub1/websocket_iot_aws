@@ -31,29 +31,30 @@ class Respuesta:
 
 
 def instruccion(catalogo: list[dict]) -> str:
-    """Instrucción común: solo un movimiento del catálogo autorizado, JSON estricto."""
+    """Instrucción común: una o varias órdenes del catálogo autorizado, en orden, JSON estricto."""
     lineas = "\n".join(
         f"- {c['nombre']}: {c.get('descripcion') or ''}".rstrip(": ")
         for c in catalogo
     )
-    return f"""Eres el intérprete de voz de una excavadora IoT de juguete. Recibes UNA instrucción en español
-(audio o texto) y devuelves SOLO un objeto JSON, sin texto adicional, con esta forma exacta:
-{{"valido": true|false, "transcripcion": "<lo que dijo la persona>", "codigo": "<CÓDIGO>"|null, "duracion_ms": <entero>|null}}
+    return f"""Eres el intérprete de voz de una excavadora IoT de juguete. Recibes una instrucción en español
+(audio o texto) que puede traer UNA orden o VARIAS consecutivas, y devuelves SOLO un objeto JSON, sin texto adicional:
+{{"valido": true|false, "transcripcion": "<lo que dijo la persona>", "pasos": [{{"codigo": "<CÓDIGO>", "duracion_ms": <entero>|null}}, ...]}}
 
 Códigos permitidos (catálogo real de la unidad):
 {lineas}
 
 Reglas:
-1. "codigo" solo puede ser uno de los códigos permitidos, escrito exactamente igual. Nunca inventes códigos.
-2. Movimientos (todo lo que no sea LUCES, MUSICA ni DETENER): "duracion_ms" entre 500 y 1000 (700 si no se indica).
-   LUCES, MUSICA y DETENER: "duracion_ms": null.
+1. "pasos" lleva las órdenes EN EL ORDEN en que se dijeron («avanza y luego gira a la derecha» = AVANZAR, GIRAR_DERECHA).
+   Máximo 5 pasos. «dos veces», «tres veces» repiten el paso. Cada "codigo" solo puede ser uno de los códigos
+   permitidos, escrito exactamente igual. Nunca inventes códigos ni agregues pasos que no se pidieron.
+2. Movimientos (todo lo que no sea LUCES, MUSICA ni DETENER): "duracion_ms" entre 500 y 1000 (700 si no se indica;
+   «un segundo» = 1000, «medio segundo» = 500). LUCES, MUSICA y DETENER: "duracion_ms": null.
 3. Sinónimos: «levanta/sube el brazo o la pala» = DESCARGAR; «baja el brazo/la pala, cava» = EXCAVAR;
    «cabina o torreta» = TORRETA_*; «gira/da vuelta» = GIRAR_*; «para, alto, detente, frena» = DETENER.
-4. "valido": false y "codigo": null si: hay silencio o ruido, la orden está negada («no avances»), es ambigua,
-   pide varias órdenes a la vez, o no tiene relación con el vehículo (conversación, preguntas, código, SQL).
+4. "valido": false y "pasos": [] si: hay silencio o ruido, alguna orden está negada («no avances»), es ambigua,
+   pide más de 5 órdenes, o no tiene relación con el vehículo (conversación, preguntas, código, SQL).
 5. "transcripcion": la frase tal como se escuchó, máximo 200 caracteres.
 """
-
 
 def disponibles() -> dict[str, bool]:
     """Qué proveedores tienen clave configurada (sin revelar las claves)."""
@@ -106,7 +107,7 @@ class ProveedorGemini:
             partes: list = [instruccion(catalogo)]
             partes.append(types.Part.from_bytes(data=audio, mime_type=mime) if audio else f"Instrucción escrita: {texto}")
             r = cliente.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
                 contents=partes,
                 config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
             )
@@ -137,9 +138,9 @@ class ProveedorGroq:
                 )
                 transcripcion = (t.text or "").strip()
             if not transcripcion:
-                return Respuesta(texto_json='{"valido": false, "transcripcion": "", "codigo": null, "duracion_ms": null}', transcripcion="")
+                return Respuesta(texto_json='{"valido": false, "transcripcion": "", "pasos": []}', transcripcion="")
             r = cliente.chat.completions.create(
-                model=os.getenv("GROQ_CHAT_MODEL", "llama-3.1-8b-instant"),
+                model=os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-20b"),
                 messages=[{"role": "system", "content": instruccion(catalogo)}, {"role": "user", "content": transcripcion}],
                 response_format={"type": "json_object"}, temperature=0,
             )

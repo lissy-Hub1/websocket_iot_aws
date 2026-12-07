@@ -1,10 +1,12 @@
 """Práctica 5.3 · Contrato de la propuesta de IA y su validación (independiente del modelo).
 
-La IA solo PROPONE un movimiento; esta capa decide si la propuesta es aceptable:
-- JSON estricto (Pydantic): valido (bool), transcripcion (str), codigo (str|null), duracion_ms (int|null), sin campos extra.
-- El código debe existir y estar activo en el catálogo REAL de la unidad (no se aceptan inventados ni DEMO).
+La IA solo PROPONE; esta capa decide si la propuesta es aceptable:
+- JSON estricto (Pydantic): valido (bool), transcripcion (str), pasos (lista de {codigo, duracion_ms}), sin campos extra.
+- Secuencias: una frase puede traer varias órdenes consecutivas («avanza y luego gira a la derecha»), máx. MAX_PASOS,
+  que se ejecutan en orden tras UNA sola confirmación.
+- Cada código debe existir y estar activo en el catálogo REAL de la unidad (no se aceptan inventados ni DEMO).
 - Movimientos: duración simulada obligatoria entre 500 y 1000 ms. Interruptores (LUCES/MUSICA) y DETENER: sin duración.
-- Se rechazan, aunque el modelo diga valido=true: silencio, órdenes negadas, varias órdenes a la vez.
+- Se rechazan, aunque el modelo diga valido=true: silencio, órdenes negadas, más de MAX_PASOS órdenes.
 Nada de lo que devuelve la IA se usa como ruta, SQL ni código: solo se compara contra listas permitidas.
 """
 from __future__ import annotations
@@ -18,24 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 DURACION_MIN_MS = 500
 DURACION_MAX_MS = 1000
+MAX_PASOS = 5                             # órdenes consecutivas por frase
 EXCLUIDOS = {"DEMO_AUTO"}                 # la DEMO no se ordena por voz
 INTERRUPTORES = {"LUCES", "MUSICA"}       # alternan encendido/apagado: no llevan duración
 DETENER = "DETENER"
 
-# Palabras clave por comando (para detectar varias órdenes en una sola frase). Sin acentos, en minúsculas.
-SINONIMOS: dict[str, tuple[str, ...]] = {
-    "AVANZAR": ("avanza", "adelante", "sigue", "camina", "muevete hacia adelante", "ve hacia adelante"),
-    "RETROCEDER": ("retrocede", "atras", "reversa", "regresa"),
-    "GIRAR_IZQUIERDA": ("gira a la izquierda", "vuelta a la izquierda", "dobla a la izquierda"),
-    "GIRAR_DERECHA": ("gira a la derecha", "vuelta a la derecha", "dobla a la derecha"),
-    "TORRETA_IZQUIERDA": ("torreta a la izquierda", "cabina a la izquierda", "torreta izquierda", "cabina izquierda"),
-    "TORRETA_DERECHA": ("torreta a la derecha", "cabina a la derecha", "torreta derecha", "cabina derecha"),
-    "EXCAVAR": ("excava", "baja el brazo", "baja la pala", "cava", "cierra la pala"),
-    "DESCARGAR": ("descarga", "sube el brazo", "sube la pala", "levanta", "abre la pala", "vacia"),
-    "LUCES": ("luz", "luces"),
-    "MUSICA": ("musica", "cancion", "claxon"),
-    "DETENER": ("detente", "deten", "detener", "alto", "parate", "frena", "stop", "quieto"),
-}
 NEGACION = re.compile(r"\b(no|nunca|jamas|ni)\b")
 
 
@@ -43,23 +32,37 @@ class FormatoInvalido(ValueError):
     """La IA devolvió algo que no cumple el contrato JSON (tipos, campos extra, no es JSON)."""
 
 
+class PasoIA(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    codigo: str = Field(max_length=40)
+    duracion_ms: Optional[int] = None
+
+
 class PropuestaIA(BaseModel):
     """Lo que debe devolver el proveedor de IA (JSON estricto)."""
     model_config = ConfigDict(extra="forbid", strict=True)
     valido: bool
     transcripcion: str = Field(max_length=300)
-    codigo: Optional[str] = Field(default=None, max_length=40)
+    pasos: list[PasoIA] = Field(default_factory=list, max_length=20)
+
+
+class Paso(BaseModel):
+    codigo: str
+    id_comando: Optional[int] = None
+    tipo: str                             # movimiento | interruptor | detener
     duracion_ms: Optional[int] = None
 
 
 class Propuesta(BaseModel):
-    """Lo que responde POST /voice/interpret (ya validado contra el catálogo real)."""
+    """Lo que responde POST /voice/interpret (ya validado contra el catálogo real).
+    `pasos` es la secuencia completa, en orden; codigo/id_comando/tipo/duracion_ms repiten el PRIMER paso."""
     valido: bool
     transcripcion: str
     codigo: Optional[str] = None
     id_comando: Optional[int] = None
     tipo: Optional[str] = None            # movimiento | interruptor | detener
     duracion_ms: Optional[int] = None
+    pasos: list[Paso] = Field(default_factory=list)
     motivo: str = ""
     proveedor: str
     latencia_ms: int
@@ -84,14 +87,6 @@ def tipo_de(nombre: str) -> str:
     if nombre == DETENER:
         return "detener"
     return "interruptor" if nombre in INTERRUPTORES else "movimiento"
-
-
-def ordenes_mencionadas(transcripcion: str, permitidos: dict[str, dict]) -> set[str]:
-    texto = f" {sin_acentos(transcripcion)} "
-    return {
-        nombre for nombre, palabras in SINONIMOS.items()
-        if nombre in permitidos and any(f" {p} " in texto for p in palabras)
-    }
 
 
 def leer_json(texto: str) -> dict:
@@ -123,31 +118,35 @@ def validar(datos: dict, catalogo: list[dict], *, proveedor: str, latencia_ms: i
     transcripcion = (transcripcion_externa if transcripcion_externa is not None else p.transcripcion).strip()[:300]
     if len(sin_acentos(transcripcion)) < 2:
         return rechazo("No se escuchó ninguna instrucción (silencio o audio incompleto).", transcripcion)
-    if not p.valido or p.codigo is None:
-        return rechazo("La IA no reconoció una orden única y válida del catálogo.", transcripcion)
+    if not p.valido or not p.pasos:
+        return rechazo("La IA no reconoció ninguna orden válida del catálogo.", transcripcion)
+    if len(p.pasos) > MAX_PASOS:
+        return rechazo(f"Demasiadas órdenes en una frase (máximo {MAX_PASOS}).", transcripcion)
 
     permitidos = comandos_permitidos(catalogo)
-    codigo = p.codigo.strip().upper()
-    comando = permitidos.get(codigo)
-    if comando is None:
-        return rechazo(f"«{p.codigo}» no está en el catálogo de la unidad.", transcripcion)
+    pasos: list[Paso] = []
+    for n, paso in enumerate(p.pasos, start=1):
+        codigo = paso.codigo.strip().upper()
+        comando = permitidos.get(codigo)
+        if comando is None:
+            return rechazo(f"«{paso.codigo}» no está en el catálogo de la unidad.", transcripcion)
+        tipo = tipo_de(codigo)
+        duracion = paso.duracion_ms
+        if tipo == "movimiento":
+            if duracion is None or not (DURACION_MIN_MS <= duracion <= DURACION_MAX_MS):
+                return rechazo(f"Paso {n}: duración fuera de rango ({DURACION_MIN_MS}–{DURACION_MAX_MS} ms).", transcripcion)
+        else:
+            duracion = None
+        pasos.append(Paso(codigo=codigo, id_comando=comando.get("id_comando"), tipo=tipo, duracion_ms=duracion))
 
-    mencionadas = ordenes_mencionadas(transcripcion, permitidos)
-    if len(mencionadas) > 1:
-        return rechazo("Se detectaron varias órdenes en una sola frase: di solo una.", transcripcion)
-    if codigo != DETENER and NEGACION.search(sin_acentos(transcripcion)):
-        return rechazo("La orden está negada; no se envía nada.", transcripcion)
+    if any(x.codigo != DETENER for x in pasos) and NEGACION.search(sin_acentos(transcripcion)):
+        return rechazo("La frase trae una orden negada; no se envía nada.", transcripcion)
 
-    tipo = tipo_de(codigo)
-    duracion = p.duracion_ms
-    if tipo == "movimiento":
-        if duracion is None or not (DURACION_MIN_MS <= duracion <= DURACION_MAX_MS):
-            return rechazo(f"Duración fuera de rango ({DURACION_MIN_MS}–{DURACION_MAX_MS} ms).", transcripcion)
-    else:
-        duracion = None
-
+    primero = pasos[0]
+    motivo = ("Propuesta válida: confírmala para enviarla." if len(pasos) == 1
+              else f"Secuencia de {len(pasos)} órdenes: confírmala para ejecutarlas en orden.")
     return Propuesta(
-        valido=True, transcripcion=transcripcion, codigo=codigo, id_comando=comando.get("id_comando"),
-        tipo=tipo, duracion_ms=duracion, motivo="Propuesta válida: confírmala para enviarla.",
+        valido=True, transcripcion=transcripcion, codigo=primero.codigo, id_comando=primero.id_comando,
+        tipo=primero.tipo, duracion_ms=primero.duracion_ms, pasos=pasos, motivo=motivo,
         proveedor=proveedor, latencia_ms=latencia_ms,
     )

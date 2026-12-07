@@ -19,8 +19,10 @@ def v(datos, **extra):
     return validar(datos, CATALOGO, proveedor="prueba", latencia_ms=1, **extra)
 
 
-def j(valido=True, transcripcion="avanza", codigo="AVANZAR", duracion_ms=700):
-    return {"valido": valido, "transcripcion": transcripcion, "codigo": codigo, "duracion_ms": duracion_ms}
+def j(valido=True, transcripcion="avanza", codigo="AVANZAR", duracion_ms=700, pasos=None):
+    if pasos is None:
+        pasos = [] if codigo is None else [{"codigo": codigo, "duracion_ms": duracion_ms}]
+    return {"valido": valido, "transcripcion": transcripcion, "pasos": pasos}
 
 
 class Validacion(unittest.TestCase):
@@ -38,7 +40,8 @@ class Validacion(unittest.TestCase):
             self.assertFalse(v(j(duracion_ms=d)).valido, d)
 
     def test_tipos_erroneos_y_campos_extra_son_formato_invalido(self):
-        for datos in (j(valido="true"), j(duracion_ms="700"), j(codigo=7), {**j(), "ruta": "/admin"}, {"valido": True}):
+        for datos in (j(valido="true"), j(duracion_ms="700"), j(codigo=7), {**j(), "ruta": "/admin"}, {"valido": True},
+                      j(pasos=[{"codigo": "AVANZAR", "duracion_ms": 700, "url": "/x"}]), j(pasos="AVANZAR")):
             with self.assertRaises(FormatoInvalido):
                 v(datos)
 
@@ -51,7 +54,6 @@ class Validacion(unittest.TestCase):
 
     def test_negacion_ambigua_multiple_y_silencio(self):
         self.assertFalse(v(j(transcripcion="no avances")).valido)
-        self.assertFalse(v(j(transcripcion="avanza y luego gira a la derecha")).valido)
         self.assertFalse(v(j(transcripcion="")).valido)
         self.assertFalse(v(j(valido=False, codigo=None, duracion_ms=None, transcripcion="hola como estas")).valido)
 
@@ -62,6 +64,24 @@ class Validacion(unittest.TestCase):
         p = v(j(transcripcion="enciende las luces", codigo="LUCES", duracion_ms=900))
         self.assertTrue(p.valido)
         self.assertEqual((p.tipo, p.duracion_ms), ("interruptor", None))
+
+    def test_secuencia_en_orden(self):
+        p = v(j(transcripcion="avanza y luego gira a la derecha y enciende las luces", pasos=[
+            {"codigo": "AVANZAR", "duracion_ms": 700}, {"codigo": "GIRAR_DERECHA", "duracion_ms": 1000},
+            {"codigo": "LUCES", "duracion_ms": 800}]))
+        self.assertTrue(p.valido)
+        self.assertEqual([(x.codigo, x.tipo, x.duracion_ms) for x in p.pasos],
+                         [("AVANZAR", "movimiento", 700), ("GIRAR_DERECHA", "movimiento", 1000), ("LUCES", "interruptor", None)])
+        self.assertEqual((p.codigo, p.duracion_ms), ("AVANZAR", 700))      # el primer paso se repite arriba
+
+    def test_secuencia_invalida_rechaza_todo(self):
+        bien = {"codigo": "AVANZAR", "duracion_ms": 700}
+        self.assertFalse(v(j(pasos=[bien] * 6)).valido)                                   # más de 5
+        self.assertFalse(v(j(pasos=[bien, {"codigo": "SUBIR_PALA", "duracion_ms": 700}])).valido)  # uno inventado
+        self.assertFalse(v(j(pasos=[bien, {"codigo": "DEMO_AUTO", "duracion_ms": None}])).valido)
+        self.assertFalse(v(j(pasos=[bien, {"codigo": "RETROCEDER", "duracion_ms": 3000}])).valido)  # duración
+        self.assertFalse(v(j(transcripcion="avanza y no gires", pasos=[bien])).valido)    # negada
+        self.assertFalse(v(j(pasos=[])).valido)
 
     def test_transcripcion_de_whisper_prevalece(self):
         p = v(j(transcripcion="avanza"), transcripcion_externa="no avances")

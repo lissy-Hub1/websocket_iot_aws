@@ -181,9 +181,9 @@ confirmación y después usa `POST /vehiculos/{id}/movimientos` como siempre.
 
 ### Claves gratuitas (sin facturación)
 1. **Gemini:** entra a https://aistudio.google.com/apikey → *Create API key* en un proyecto **sin facturación**.
-   Revisa en AI Studio qué modelo con entrada de audio es gratuito en tu cuenta (p. ej. `gemini-2.5-flash`).
+   Revisa en AI Studio qué modelo con entrada de audio es gratuito en tu cuenta (p. ej. `gemini-3.5-flash-lite`; las cuentas institucionales no tienen nivel gratuito).
 2. **Groq:** entra a https://console.groq.com/keys → *Create API Key* (Free Plan). Whisper: `whisper-large-v3-turbo`;
-   chat con modo JSON: `llama-3.1-8b-instant` (confírmalo en la consola).
+   chat con modo JSON: `openai/gpt-oss-20b` (confírmalo en la consola).
 3. Las cuotas gratuitas son limitadas y pueden cambiar. Si aparece 429, espera o cambia de proveedor; **no** actives pagos.
    OpenAI no se usa: su API no ofrece plan gratuito para transcripción.
 

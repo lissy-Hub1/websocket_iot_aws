@@ -1,14 +1,14 @@
 # Despliegue en EC2 con **Windows Server** (examen 2.6)
 
-IP: **44.219.102.53** · El dominio de DuckDNS solo es el *nombre*; el **HTTPS lo pone Caddy** en tu servidor.
+IP: **54.224.14.58** (lab 190218, desde 2026-12-06) · El dominio de DuckDNS solo es el *nombre*; el **HTTPS lo pone Caddy** en tu servidor.
 
 ```
 Cliente ──HTTPS/WSS 443──► Caddy ──► Uvicorn 127.0.0.1:8000 ──► RDS (3306, solo desde el SG de la EC2)
 ```
 
 ## 1. Antes de tocar Windows
-**DuckDNS:** en duckdns.org, tu subdominio debe tener *current ip* = `44.219.102.53`. Verifica en tu laptop: `nslookup TU_DOMINIO`.
-**Elastic IP:** confirma en EC2 → Elastic IPs que `44.219.102.53` es una Elastic IP (si no, cambia al detener la instancia).
+**DuckDNS:** en duckdns.org, tu subdominio debe tener *current ip* = `54.224.14.58`. Verifica en tu laptop: `nslookup TU_DOMINIO`.
+**Elastic IP:** confirma en EC2 → Elastic IPs que `54.224.14.58` es una Elastic IP (si no, cambia al detener la instancia).
 
 **Security Group de la EC2 (Inbound):**
 
